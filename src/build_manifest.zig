@@ -178,6 +178,7 @@ pub fn prepare(b: *std.Build, config: *const settings.Settings) !Prepared {
         .start_menu = options.shortcuts.start_menu,
         .desktop = options.shortcuts.desktop,
         .launch_app = options.launch_app,
+        .data_dirs = options.data_dirs,
         .makensis = if (config.nsis_tool) |tool| try addPath(b.allocator, &paths, tool) else null,
     } else null;
 

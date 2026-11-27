@@ -21,6 +21,7 @@ pub const Config = struct {
     desktop: bool = false,
     launch: bool = true,
     payload: []const resources.Entry,
+    data_dirs: []const []const u8 = &.{},
     icon_path: ?[]const u8 = null,
     icon_name: ?[]const u8 = null,
     makensis: ?[]const u8 = null,
@@ -138,10 +139,13 @@ fn renderScript(allocator: std.mem.Allocator, config: Config, icon_name: []const
     );
     const uninstall_key_escaped = try escape(allocator, uninstall_key);
 
+    const default_data_dirs = [_][]const u8{config.name};
+    const data_dirs: []const []const u8 = if (config.data_dirs.len == 0) &default_data_dirs else config.data_dirs;
+
     try writer.writeAll("Unicode true\n!include \"MUI2.nsh\"\n!include \"nsDialogs.nsh\"\n\n");
     try writer.print("!define START_MENU_DEFAULT {d}\n", .{@intFromBool(config.start_menu)});
     try writer.print("!define DESKTOP_DEFAULT {d}\n", .{@intFromBool(config.desktop)});
-    try writer.writeAll("Var StartMenuCheckbox\nVar DesktopCheckbox\n");
+    try writer.writeAll("Var StartMenuCheckbox\nVar DesktopCheckbox\nVar KeepDataCheckbox\n");
     try writer.writeAll("!define MUI_ABORTWARNING\n");
     try writer.writeAll("!insertmacro MUI_PAGE_WELCOME\n");
     try writer.writeAll("!insertmacro MUI_PAGE_DIRECTORY\n");
@@ -155,6 +159,7 @@ fn renderScript(allocator: std.mem.Allocator, config: Config, icon_name: []const
     try writer.writeAll("!define MUI_PAGE_CUSTOMFUNCTION_LEAVE FinishPageLeave\n");
     try writer.writeAll("!insertmacro MUI_PAGE_FINISH\n");
     try writer.writeAll("!insertmacro MUI_UNPAGE_CONFIRM\n");
+    try writer.writeAll("UninstPage custom un.AppDataPageShow un.AppDataPageLeave\n");
     try writer.writeAll("!insertmacro MUI_UNPAGE_INSTFILES\n");
     try writer.writeAll("!insertmacro MUI_LANGUAGE \"English\"\n\n");
 
@@ -270,6 +275,19 @@ fn renderScript(allocator: std.mem.Allocator, config: Config, icon_name: []const
 
     try writer.writeAll("Section \"Uninstall\"\n");
     try writer.writeAll("  Call un.CheckRunningApp\n");
+    // The page may be skipped in silent mode; keep data then.
+    try writer.writeAll("  StrCmp $KeepDataCheckbox \"\" zb_keep_app_data\n");
+    try writer.writeAll("  SendMessage $KeepDataCheckbox 0x00F0 0 0 $0\n");
+    try writer.writeAll("  StrCmp $0 \"1\" zb_keep_app_data\n");
+    try writer.writeAll("  SetShellVarContext current\n");
+    for (data_dirs) |data_dir| {
+        try writer.writeAll("  RMDir /r \"$APPDATA\\");
+        try writeEscaped(writer, data_dir);
+        try writer.writeAll("\"\n  RMDir /r \"$LOCALAPPDATA\\");
+        try writeEscaped(writer, data_dir);
+        try writer.writeAll("\"\n");
+    }
+    try writer.writeAll("zb_keep_app_data:\n");
     try writer.print("  SetShellVarContext {s}\n", .{shell_context});
     try writer.writeAll("  Delete \"$SMPROGRAMS\\");
     try writeEscaped(writer, config.name);
@@ -324,6 +342,38 @@ fn renderScript(allocator: std.mem.Allocator, config: Config, icon_name: []const
     try writeEscaped(writer, config.name);
     try writer.writeAll(".lnk\"\n" ++
         "zb_desktop_done:\n" ++
+        "FunctionEnd\n\n");
+
+    const label_lines = 1 + 2 * data_dirs.len;
+    try writer.writeAll(
+        "Function un.AppDataPageShow\n" ++
+            "  !insertmacro MUI_HEADER_TEXT \"Application data\" \"Choose whether to keep your application data.\"\n" ++
+            "  nsDialogs::Create 1018\n" ++
+            "  Pop $0\n" ++
+            "  ${If} $0 == error\n" ++
+            "    Abort\n" ++
+            "  ${EndIf}\n" ++
+            "  ${NSD_CreateLabel} 0 0 100% ",
+    );
+    try writer.print("{d}u \"Settings and other application data are stored in:", .{12 * label_lines + 6});
+    for (data_dirs) |data_dir| {
+        try writer.writeAll("$\\r$\\n$APPDATA\\");
+        try writeEscaped(writer, data_dir);
+    }
+    for (data_dirs) |data_dir| {
+        try writer.writeAll("$\\r$\\n$LOCALAPPDATA\\");
+        try writeEscaped(writer, data_dir);
+    }
+    try writer.writeAll("\"\n" ++
+        "  Pop $0\n" ++
+        "  ${NSD_CreateCheckbox} 0 ");
+    try writer.print("{d}u", .{12 * label_lines + 12});
+    try writer.writeAll(" 100% 12u \"Keep application data\"\n" ++
+        "  Pop $KeepDataCheckbox\n" ++
+        "  ${NSD_Check} $KeepDataCheckbox\n" ++
+        "  nsDialogs::Show\n" ++
+        "FunctionEnd\n\n" ++
+        "Function un.AppDataPageLeave\n" ++
         "FunctionEnd\n\n");
 
     return allocating.toOwnedSlice();
@@ -475,6 +525,49 @@ test "nsis finish page offers shortcut choices" {
     try std.testing.expect(std.mem.indexOf(u8, script, "Create a Start Menu shortcut") != null);
     try std.testing.expect(std.mem.indexOf(u8, script, "Create a desktop shortcut") != null);
     try std.testing.expect(std.mem.indexOf(u8, script, "IfSilent zb_shortcuts_create zb_shortcuts_done") != null);
+}
+
+test "nsis uninstaller offers to keep app data" {
+    const config: Config = .{
+        .name = "App",
+        .identifier = "com.example.app",
+        .version = "1.0.0",
+        .scope = .current_user,
+        .arch = "x86_64",
+        .executable_name = "app.exe",
+        .payload = &.{},
+    };
+
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+
+    const script = try renderScript(arena_state.allocator(), config, "app.ico", "/tmp/App-setup.exe");
+    try std.testing.expect(std.mem.indexOf(u8, script, "UninstPage custom un.AppDataPageShow un.AppDataPageLeave") != null);
+    try std.testing.expect(std.mem.indexOf(u8, script, "Keep application data") != null);
+    try std.testing.expect(std.mem.indexOf(u8, script, "StrCmp $KeepDataCheckbox \"\" zb_keep_app_data") != null);
+    try std.testing.expect(std.mem.indexOf(u8, script, "RMDir /r \"$APPDATA\\App\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, script, "RMDir /r \"$LOCALAPPDATA\\App\"") != null);
+}
+
+test "nsis data dirs override the app name" {
+    const config: Config = .{
+        .name = "App",
+        .identifier = "com.example.app",
+        .version = "1.0.0",
+        .scope = .current_user,
+        .arch = "x86_64",
+        .executable_name = "app.exe",
+        .payload = &.{},
+        .data_dirs = &.{ "Kocr", "Kocr\\cache" },
+    };
+
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+
+    const script = try renderScript(arena_state.allocator(), config, "app.ico", "/tmp/App-setup.exe");
+    try std.testing.expect(std.mem.indexOf(u8, script, "RMDir /r \"$APPDATA\\Kocr\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, script, "RMDir /r \"$LOCALAPPDATA\\Kocr\\cache\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, script, "$APPDATA\\Kocr$\\r$\\n$APPDATA\\Kocr\\cache$\\r$\\n$LOCALAPPDATA\\Kocr") != null);
 }
 
 fn readAll(io: Io, file: Io.File, allocator: std.mem.Allocator) ![]u8 {

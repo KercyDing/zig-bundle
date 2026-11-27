@@ -371,6 +371,10 @@ pub const NsisOptions = struct {
     shortcuts: Shortcuts = .{},
     /// Launch the application after installation.
     launch_app: bool = true,
+    /// Data folders relative to `%APPDATA%` and `%LOCALAPPDATA%`. The
+    /// uninstaller removes them only when the user clears "Keep application
+    /// data". Defaults to the application name.
+    data_dirs: []const []const u8 = &.{},
     /// NSIS toolchain source. Defaults to the bundled toolchain.
     source: NsisSource = .bundled,
 
@@ -560,6 +564,7 @@ pub const Settings = struct {
             .install_scope = nsis_options.install_scope,
             .shortcuts = nsis_options.shortcuts,
             .launch_app = nsis_options.launch_app,
+            .data_dirs = dupeStrings(b, nsis_options.data_dirs),
             .source = switch (nsis_options.source.kind) {
                 .bundled => .bundled,
                 .system => .system,
@@ -768,6 +773,7 @@ test "nsis defaults" {
     try std.testing.expect(options.shortcuts.start_menu);
     try std.testing.expect(!options.shortcuts.desktop);
     try std.testing.expect(options.launch_app);
+    try std.testing.expectEqual(0, options.data_dirs.len);
 }
 
 test "nsis toolchain source variants" {

@@ -288,6 +288,8 @@ so no local installation is required:
     .install_scope = .current_user,
     .shortcuts = .{ .start_menu = true, .desktop = true },
     .launch_app = true,
+    // Folders under %APPDATA% and %LOCALAPPDATA%; defaults to app.name.
+    .data_dirs = &.{ "MyApp" },
     // .bundled (default) | .system | .dir("/path/to/nsis")
     .source = .bundled,
 },
@@ -311,6 +313,11 @@ The installer:
 - registers an uninstall entry;
 - creates Start Menu and desktop shortcuts;
 - lets the user toggle shortcuts and launch the app on the finish page.
+
+The uninstaller asks whether to keep application data. Data under
+`%APPDATA%\<data_dir>` and `%LOCALAPPDATA%\<data_dir>` is removed only when
+**Keep application data** is cleared; silent uninstalls keep it. `data_dirs`
+defaults to `app.name`.
 
 ### macOS app
 

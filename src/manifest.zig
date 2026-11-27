@@ -115,6 +115,7 @@ pub const Nsis = struct {
     start_menu: bool = true,
     desktop: bool = false,
     launch_app: bool = true,
+    data_dirs: []const []const u8 = &.{},
     makensis: ?usize = null,
 };
 

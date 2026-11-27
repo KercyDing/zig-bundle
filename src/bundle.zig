@@ -395,6 +395,7 @@ pub fn project(
             .start_menu = options.start_menu,
             .desktop = options.desktop,
             .launch = options.launch_app,
+            .data_dirs = options.data_dirs,
             .payload = payload.entries.items,
             .icon_path = setup_icon_path,
             .icon_name = icon_name,
