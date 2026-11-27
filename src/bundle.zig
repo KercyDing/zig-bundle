@@ -32,6 +32,11 @@ pub fn project(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
+    // The runner seeds an output directory that Zig may reuse across builds.
+    // Clear it so artifacts from earlier versions do not linger.
+    Io.Dir.cwd().deleteTree(io, output_root) catch {};
+    try Io.Dir.cwd().createDirPath(io, output_root);
+
     var staged = try staging.prepare(io, config, paths, arena);
     defer staged.payload.deinit(arena);
     const payload = staged.payload;
